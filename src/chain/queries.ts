@@ -211,8 +211,8 @@ export function useUsernameAuthorities() {
 }
 
 /**
- * The runtime's own constants. Nothing but a runtime upgrade moves them, so one
- * read serves the session and the cache never goes stale on its own.
+ * Runtime constants are re-read periodically so an upgrade or transient RPC
+ * failure is not cached for the life of the app.
  */
 export function useFacts() {
   const { repository, network } = useChain()
@@ -220,7 +220,8 @@ export function useFacts() {
   return useQuery({
     queryKey: ['facts', network.id],
     queryFn: () => repository.facts(),
-    staleTime: Infinity,
+    staleTime: 60_000,
+    refetchInterval: 60_000,
   })
 }
 
@@ -365,6 +366,16 @@ export function useActiveIssuance() {
  * Who votes this session and the next, read once for the whole board. The set
  * changes at session boundaries without anybody here signing, so it is polled.
  */
+export function useValidatorFacts() {
+  const { repository, network } = useChain()
+  return useQuery({
+    queryKey: ['validators', network.id, 'facts'],
+    queryFn: () => repository.validatorFacts(),
+    staleTime: 10_000,
+    refetchInterval: 60_000,
+  })
+}
+
 export function useValidators() {
   const { repository, network } = useChain()
 

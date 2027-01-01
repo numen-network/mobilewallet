@@ -12,7 +12,7 @@ export async function postJson<T>(url: string, payload: unknown, signal?: AbortS
     const data: unknown = typeof response.data === 'string' ? JSON.parse(response.data) : response.data
     return data as T
   }
-  const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(payload), signal })
+  const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(payload), ...(signal ? { signal } : {}) })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   return await response.json() as T
 }

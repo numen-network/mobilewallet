@@ -32,7 +32,7 @@ type Kind = 'extension' | 'create' | 'phrase' | 'watch'
 interface AddAccountModalProps {
   connectExtension: () => Promise<number>
   onClose: () => void
-  initialKind?: 'create' | 'phrase' | 'watch'
+  initialKind?: Kind
 }
 
 /**

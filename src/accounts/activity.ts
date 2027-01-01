@@ -280,7 +280,7 @@ export function describe(
         fields: row({ keys: shorten(operation.keys, { full: options.whole }) }),
       }
     case 'lockStake':
-      return { title: 'Join the validator set', fields: [] }
+      return { title: 'Join the validator set', fields: row({ bond: amount(operation.amount) }) }
     case 'requestExit':
       return { title: 'Leave the validator set', fields: [] }
     case 'vote':

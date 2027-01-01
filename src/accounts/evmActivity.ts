@@ -72,9 +72,11 @@ export async function readEvmActivity(accounts: Account[], network: Network): Pr
     } catch { /* contract metadata optional */ }
     metadata.set(address, { decimals, symbol })
   }))
-  const entries: EvmActivity[] = logs.map((log) => {
-    const from = fromTopic(log.topics[1])
-    const to = fromTopic(log.topics[2])
+  const entries: EvmActivity[] = logs.flatMap((log) => {
+    const [, fromValue, toValue] = log.topics
+    if (!fromValue || !toValue) return []
+    const from = fromTopic(fromValue)
+    const to = fromTopic(toValue)
     const info = metadata.get(log.address.toLowerCase()) || { decimals: 18, symbol: 'ERC-20' }
     return { hash: log.transactionHash, logIndex: log.logIndex, from, to, amount: humanAmount(log.data, info.decimals), symbol: info.symbol, direction: addresses.includes(to.toLowerCase()) ? 'Received' : 'Sent', status: 'On-chain' }
   })

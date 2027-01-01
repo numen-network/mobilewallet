@@ -31,10 +31,10 @@ function drawShape(ctx: CanvasRenderingContext2D, m: Mesh, yaw: number, pitch: n
     const scale=3.9/(4.7-z2*.4)
     return { x:cx+x1*size*scale, y:cy-y1*size*scale, z:z2 }
   })
-  const faces=m.faces.map((indices,i)=>({ indices, i, depth:indices.reduce((s,j)=>s+rotated[j].z,0)/indices.length })).sort((a,b)=>a.depth-b.depth)
+  const faces=m.faces.map((indices,i)=>({ indices, i, depth:indices.reduce((s,j)=>s+rotated[j]!.z,0)/indices.length })).sort((a,b)=>a.depth-b.depth)
   ctx.save(); ctx.lineJoin='round'; ctx.lineWidth=target?1.6:2
   faces.forEach(({indices,i,depth})=>{
-    ctx.beginPath();indices.forEach((j,k)=>{const p=rotated[j]; if(k===0)ctx.moveTo(p.x,p.y);else ctx.lineTo(p.x,p.y)});ctx.closePath()
+    ctx.beginPath();indices.forEach((j,k)=>{const p=rotated[j]!; if(k===0)ctx.moveTo(p.x,p.y);else ctx.lineTo(p.x,p.y)});ctx.closePath()
     if(target){ctx.fillStyle='rgba(31,175,200,.065)';ctx.strokeStyle='rgba(95,226,247,.8)'}
     else {ctx.fillStyle=`hsla(${192+i*6},78%,${Math.max(21,42+depth*9)}%,.92)`;ctx.strokeStyle='rgba(197,252,255,.92)'}
     ctx.fill();ctx.stroke()
@@ -50,7 +50,7 @@ export function ShapeLab({ onClose }: { onClose: () => void }) {
   const [score,setScore]=useState(0)
   const [seconds,setSeconds]=useState(0)
   const [best,setBest]=useState(()=>{try{return Number(localStorage.getItem(BEST_KEY))||0}catch{return 0}})
-  const current=LEVELS[level]
+  const current=LEVELS[level] ?? LEVELS[0]
   const yawError=angleDifference(rotation.yaw,current.yaw)
   const pitchError=Math.abs(rotation.pitch-current.pitch)
   const accuracy=Math.max(0,Math.round(100*(1-Math.sqrt(yawError*yawError+pitchError*pitchError)/2.5)))

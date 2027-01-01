@@ -5,7 +5,6 @@ import { ArrowLeft, ChevronDown, ChevronUp, RotateCcw, Save, Trash2, Undo2, Redo
 type Block = { x: number; y: number; z: number; color: string }
 type Point = { x: number; y: number; z: number }
 const STORE = 'numen.arcade.blocks.scene.v1'
-const PALETTE = ['#69b95e', '#916447', '#929ba5', '#bd8950', '#398d55', '#e6d08c']
 const MATERIALS = [{name:'Grass',color:'#69b95e'},{name:'Dirt',color:'#916447'},{name:'Stone',color:'#929ba5'},{name:'Wood',color:'#bd8950'},{name:'Leaves',color:'#398d55'},{name:'Sand',color:'#e6d08c'},{name:'Water',color:'#4eaddc'},{name:'Brick',color:'#b65d55'},{name:'Glass',color:'#a0e6e8'},{name:'White',color:'#e4e8ed'},{name:'Dark',color:'#4e576b'},{name:'Gold',color:'#f4d16e'}]
 const INITIAL: Block[] = []
 const VERTICES: Point[] = [{x:0,y:0,z:0},{x:1,y:0,z:0},{x:1,y:1,z:0},{x:0,y:1,z:0},{x:0,y:0,z:1},{x:1,y:0,z:1},{x:1,y:1,z:1},{x:0,y:1,z:1}]
@@ -25,11 +24,11 @@ function toObj(blocks:Block[]):string {
     [[0,0,0],[1,0,0],[1,1,0],[0,1,0]],
     [[0,0,1],[0,1,1],[1,1,1],[1,0,1]],
   ]
-  const neighbors=[[-1,0,0],[1,0,0],[0,-1,0],[0,1,0],[0,0,-1],[0,0,1]]
+  const neighbors:[number,number,number][]=[[-1,0,0],[1,0,0],[0,-1,0],[0,1,0],[0,0,-1],[0,0,1]]
   blocks.forEach(b=>{
     neighbors.forEach(([dx,dy,dz],i)=>{
       if(occupied.has(`${b.x+dx},${b.y+dy},${b.z+dz}`))return
-      for(const [x,y,z] of faces[i])lines.push(`v ${b.x+x} ${b.y+y} ${b.z+z}`)
+      for(const [x,y,z] of faces[i] ?? [])lines.push(`v ${b.x+x} ${b.y+y} ${b.z+z}`)
       lines.push(`f ${vertex} ${vertex+1} ${vertex+2} ${vertex+3}`)
       vertex+=4
     })
@@ -99,7 +98,7 @@ function makeTemplate(id:string):Block[]{
       put(-2,-1,3,dark);put(0,0,5,blue);put(0,0,1,blue);break
     }
     case 'flower':{
-      box(0,0,0,0,0,6,green);for(const [x,z] of [[-1,7],[1,7],[0,8],[0,6],[-1,8],[1,8]])put(x,0,z,red)
+      box(0,0,0,0,0,6,green);for(const [x,z] of [[-1,7],[1,7],[0,8],[0,6],[-1,8],[1,8]] as const)put(x,0,z,red)
       put(0,-1,7,gold);put(-1,0,3,green);put(1,0,4,green);break
     }
     case 'cactus':{
@@ -143,7 +142,7 @@ export function NumenBlocks({onClose}:{onClose:()=>void}) {
   const [blocks,setBlocks]=useState<Block[]>(()=>{try{const saved=JSON.parse(localStorage.getItem(STORE)||'null');return Array.isArray(saved)&&saved.length<=1200&&saved.every((b:Block)=>Number.isInteger(b.x)&&Number.isInteger(b.y)&&Number.isInteger(b.z)&&typeof b.color==='string')?saved:INITIAL}catch{return INITIAL}})
   const [libraryOpen,setLibraryOpen]=useState(false)
   const [toolsOpen,setToolsOpen]=useState(false)
-  const [category,setCategory]=useState<'All'|TemplateCategory>('All');const [color,setColor]=useState(MATERIALS[0].color);const [mode,setMode]=useState<'build'|'paint'|'erase'|'clone'>('build')
+  const [category,setCategory]=useState<'All'|TemplateCategory>('All');const [color,setColor]=useState(MATERIALS[0]!.color);const [mode,setMode]=useState<'build'|'paint'|'erase'|'clone'>('build')
   const [message,setMessage]=useState('Tap the empty workspace to place your first cube. Drag to rotate.');const [azimuth,setAzimuth]=useState(-0.65);const [elevation,setElevation]=useState(0.52);const [zoom,setZoom]=useState(1)
   const canvas=useRef<HTMLCanvasElement>(null);const regions=useRef<{poly:{x:number;y:number}[]; block:Block; face:number;depth:number}[]>([])
   const drag=useRef<{x:number;y:number;moving:boolean;az:number;el:number}|null>(null)
@@ -166,14 +165,14 @@ export function NumenBlocks({onClose}:{onClose:()=>void}) {
     ctx.strokeStyle='#2e5a6b';ctx.lineWidth=.6
     for(let i=-5;i<=5;i++){const a=project({x:i,y:-5,z:-.03}),b=project({x:i,y:5,z:-.03}),d=project({x:-5,y:i,z:-.03}),e=project({x:5,y:i,z:-.03});ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.moveTo(d.x,d.y);ctx.lineTo(e.x,e.y);ctx.stroke()}
     const occupied=new Set(blocks.map(key));const all:{poly:{x:number;y:number}[];block:Block;face:number;depth:number}[]=[]
-    blocks.forEach(b=>FACES.forEach((face,fi)=>{const o=faceOffset[fi];if(occupied.has(key({x:b.x+o.x,y:b.y+o.y,z:b.z+o.z})))return
-      const pts=face.map(vi=>{const v=VERTICES[vi];return project({x:b.x+v.x,y:b.y+v.y,z:b.z+v.z})})
-      const cross=(pts[1].x-pts[0].x)*(pts[2].y-pts[0].y)-(pts[1].y-pts[0].y)*(pts[2].x-pts[0].x)
+    blocks.forEach(b=>FACES.forEach((face,fi)=>{const o=faceOffset[fi];if(!o)return;if(occupied.has(key({x:b.x+o.x,y:b.y+o.y,z:b.z+o.z})))return
+      const pts=face.map(vi=>{const v=VERTICES[vi]!;return project({x:b.x+v.x,y:b.y+v.y,z:b.z+v.z})})
+      const cross=(pts[1]!.x-pts[0]!.x)*(pts[2]!.y-pts[0]!.y)-(pts[1]!.y-pts[0]!.y)*(pts[2]!.x-pts[0]!.x)
       if(cross<=0)return
       all.push({poly:pts,block:b,face:fi,depth:pts.reduce((s,p)=>s+p.depth,0)/4})
     }))
     all.sort((a,b)=>a.depth-b.depth)
-    all.forEach(({poly,block,face})=>{ctx.beginPath();poly.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.closePath();ctx.fillStyle=block.color;ctx.fill();ctx.fillStyle=['#00000035','#ffffff20','#00000025','#00000015','#ffffff0b','#00000030'][face];ctx.fill();ctx.strokeStyle='#091827b5';ctx.lineWidth=1.25;ctx.stroke()})
+    all.forEach(({poly,block,face})=>{ctx.beginPath();poly.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.closePath();ctx.fillStyle=block.color;ctx.fill();ctx.fillStyle=['#00000035','#ffffff20','#00000025','#00000015','#ffffff0b','#00000030'][face] ?? '#00000000';ctx.fill();ctx.strokeStyle='#091827b5';ctx.lineWidth=1.25;ctx.stroke()})
     regions.current=all
     ctx.fillStyle='#9ac8d4';ctx.font='11px system-ui';ctx.fillText(`${blocks.length} blocks`,12,h-14)
   },[blocks,azimuth,elevation,zoom])
@@ -182,12 +181,12 @@ export function NumenBlocks({onClose}:{onClose:()=>void}) {
   const down=(e:React.PointerEvent<HTMLCanvasElement>)=>{const p=pointer(e);drag.current={...p,moving:false,az:azimuth,el:elevation};e.currentTarget.setPointerCapture(e.pointerId)}
   const move=(e:React.PointerEvent<HTMLCanvasElement>)=>{if(!drag.current)return;const p=pointer(e),d=drag.current;if(Math.hypot(p.x-d.x,p.y-d.y)>7)d.moving=true;if(d.moving){setAzimuth(d.az+(p.x-d.x)*.012);setElevation(clamp(d.el+(p.y-d.y)*.009,-1.3,1.3))}}
   const up=(e:React.PointerEvent<HTMLCanvasElement>)=>{const d=drag.current;drag.current=null;if(!d||d.moving)return;const p=pointer(e)
-    function inside(poly:{x:number;y:number}[]){let hit=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];if((a.y>p.y)!==(b.y>p.y)&&p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x)hit=!hit}return hit}
+    function inside(poly:{x:number;y:number}[]){let hit=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i]!,b=poly[j]!;if((a.y>p.y)!==(b.y>p.y)&&p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x)hit=!hit}return hit}
     const hit=[...regions.current].reverse().find(r=>inside(r.poly));if(!hit){if(blocks.length===0&&mode==='build'){change([{x:0,y:0,z:0,color}]);setMessage('First cube placed. Tap a cube face to keep building.')}else setMessage(blocks.length===0?'Select Build and tap the workspace to add a cube.':'Tap a visible block face to build.');return}
     if(mode==='erase'){const remaining=blocks.filter(b=>key(b)!==key(hit.block));change(remaining);return}
     if(mode==='paint'){change(blocks.map(b=>key(b)===key(hit.block)?{...b,color}:b));return}
     if(mode==='clone'){setColor(hit.block.color);setMode('build');setMessage('Material copied. Tap a face to place it.');return}
-    const o=faceOffset[hit.face],base={x:hit.block.x+o.x,y:hit.block.y+o.y,z:hit.block.z+o.z}
+    const o=faceOffset[hit.face];if(!o)return;const base={x:hit.block.x+o.x,y:hit.block.y+o.y,z:hit.block.z+o.z}
     const occupied=new Set(blocks.map(key))
     const additions=shapeStamp(base,color).filter(b=>!occupied.has(key(b)))
     if(additions.some(b=>Math.abs(b.x)>15||Math.abs(b.y)>15||b.z<0||b.z>15)){setMessage('Shape does not fit in the build area.');return}

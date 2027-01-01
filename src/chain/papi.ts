@@ -29,7 +29,7 @@ import {
 } from '@/evm/erc20'
 import { palletAccount } from '@/lib/address'
 import type { WalletAccount } from '@/signing/types'
-import { DECIMALS, SS58_PREFIX, TOKENS, type Network } from './config'
+import { DECIMALS, MAINNET_GENESIS, SS58_PREFIX, TOKENS, type Network } from './config'
 import { ChainError, refusalMessage, type Validity } from './refusal'
 import {
   hasRefund,
@@ -68,7 +68,7 @@ import {
   type UsernameAuthority,
 } from './identity'
 import type { Bounty, BountyState, ChildBounty, ChildState } from './bounties'
-import type { SessionKeys, ValidatorRecord, ValidatorSet } from './validator'
+import { parseSessionKeys, type SessionKeys, type ValidatorFacts, type ValidatorRecord, type ValidatorSet } from './validator'
 import type { Vesting } from './vesting'
 import {
   batched,
@@ -376,6 +376,15 @@ export function createPapiRepository(network: Network): ChainRepository {
   const client: PolkadotClient = createClient(getWsProvider(network.rpc))
   const api = client.getTypedApi(numen)
 
+  const assertNetwork = async () => {
+    const spec = await client.getChainSpecData()
+    if (network.id === 'mainnet' && spec.genesisHash.toLowerCase() !== MAINNET_GENESIS) {
+      throw new Error('RPC genesis hash does not match Numen Mainnet')
+    }
+    return spec
+  }
+
+
   /** The last nonce each address went out with, for sends fired back to back. */
   const sentNonces = new Map<string, number>()
 
@@ -564,9 +573,19 @@ export function createPapiRepository(network: Network): ChainRepository {
   let tracks: Promise<Track[]> | null = null
   const trackTable = () => (tracks ??= api.constants.Referenda.Tracks().then((table) => table.map(toTrack)))
 
-  // Same story for the rest of the constants, so one read serves the session
+  // Short-lived cache for non-validator facts, with retry after RPC failures.
   let constants: Promise<ChainFacts> | null = null
-  const chainFacts = () => (constants ??= readFacts())
+  let constantsAt = 0
+  const chainFacts = () => {
+    if (!constants || Date.now() - constantsAt >= 60_000) {
+      constantsAt = Date.now()
+      const reading = readFacts()
+      constants = reading
+      // A failed read must not poison the client until the app is restarted.
+      void reading.catch(() => { if (constants === reading) constants = null })
+    }
+    return constants
+  }
 
   const readFacts = async (): Promise<ChainFacts> => {
     const [
@@ -591,11 +610,6 @@ export function createPapiRepository(network: Network): ChainRepository {
       balancesErc20,
       evmChainId,
       treasuryPalletId,
-      validatorStake,
-      validatorLockPeriod,
-      maxValidators,
-      sessionPeriod,
-      sessionOffset,
     ] = await Promise.all([
       api.constants.System.SS58Prefix(),
       api.constants.Balances.ExistentialDeposit(),
@@ -618,18 +632,13 @@ export function createPapiRepository(network: Network): ChainRepository {
       api.constants.Precompiles.BalancesErc20(),
       api.query.EVMChainId.ChainId.getValue(),
       api.constants.Treasury.PalletId(),
-      api.constants.Validator.LockAmount(),
-      api.constants.Validator.LockDuration(),
-      api.constants.Validator.MaxValidators(),
-      api.constants.Validator.SessionPeriod(),
-      api.constants.Validator.SessionOffset(),
     ])
 
     // Addresses and amounts are formatted long before anything is read from
     // the chain, so those two are settings rather than answers. Checking them
     // here turns a chain that disagrees into a refusal rather than into
     // addresses nobody can use and amounts off by orders of magnitude.
-    const { tokenDecimals, tokenSymbol } = (await client.getChainSpecData()).properties as {
+    const { tokenDecimals, tokenSymbol } = (await assertNetwork()).properties as {
       tokenDecimals?: number
       tokenSymbol?: string
     }
@@ -638,6 +647,9 @@ export function createPapiRepository(network: Network): ChainRepository {
     }
     if (tokenDecimals !== DECIMALS) {
       throw new Error(`Chain carries ${tokenDecimals} decimals, this wallet is built for ${DECIMALS}`)
+    }
+    if (network.id === 'mainnet' && Number(evmChainId) !== 32026) {
+      throw new Error('RPC EVM chain ID does not match Numen Mainnet')
     }
     if (!tokenSymbol) {
       throw new Error('Chain names no token symbol in its spec')
@@ -667,11 +679,6 @@ export function createPapiRepository(network: Network): ChainRepository {
       maxSuffixLength,
       minVestedTransfer,
       spenders: caps.map(([track, , cap]) => ({ track, cap })),
-      validatorStake,
-      validatorLockPeriod,
-      maxValidators,
-      sessionPeriod,
-      sessionOffset,
     }
   }
 
@@ -685,6 +692,7 @@ export function createPapiRepository(network: Network): ChainRepository {
   let keysLayout: ReturnType<typeof readKeysLayout> | null = null
 
   const decodeKeys = async (hex: string) => {
+    parseSessionKeys(hex)
     const { codec, size } = await (keysLayout ??= readKeysLayout())
     const blob = hex.trim()
     if (!isHex(blob) || (blob.length - 2) / 2 !== size) {
@@ -1054,7 +1062,8 @@ export function createPapiRepository(network: Network): ChainRepository {
       case 'setFee':
         return api.tx.Identity.set_fee({ index: operation.registrar, fee: operation.fee })
       case 'lockStake':
-        return api.tx.Validator.lock()
+        if (operation.amount <= 0n || operation.amount >= (1n << 128n)) throw new Error('Invalid bond amount')
+        return api.tx.Validator.lock({ amount: operation.amount })
       case 'requestExit':
         return api.tx.Validator.request_exit()
       case 'vote':
@@ -1104,6 +1113,21 @@ export function createPapiRepository(network: Network): ChainRepository {
   return {
     facts(): Promise<ChainFacts> {
       return chainFacts()
+    },
+
+    async validatorFacts(): Promise<ValidatorFacts> {
+      await assertNetwork()
+      const [minBond, unbondingDuration, maxValidators, sessionPeriod, sessionOffset] = await Promise.all([
+        api.constants.Validator.MinBond(),
+        api.constants.Validator.UnbondingDuration(),
+        api.constants.Validator.MaxValidators(),
+        api.constants.Validator.SessionPeriod(),
+        api.constants.Validator.SessionOffset(),
+      ])
+      if (minBond <= 0n || sessionPeriod <= 0 || maxValidators <= 0 || unbondingDuration <= 0) {
+        throw new Error('Invalid validator runtime configuration')
+      }
+      return { minBond, unbondingDuration, maxValidators, sessionPeriod, sessionOffset }
     },
 
     /**
@@ -1158,7 +1182,7 @@ export function createPapiRepository(network: Network): ChainRepository {
       void chainFacts().then((facts) => {
         deposit = facts.existentialDeposit
         push()
-      })
+      }).catch(() => { /* Never show an invented balance on RPC failure. */ })
 
       const account = api.query.System.Account.watchValue(address).subscribe((update) => {
         info = update.value
@@ -1533,41 +1557,23 @@ export function createPapiRepository(network: Network): ChainRepository {
     },
 
     async validatorOf(address: string): Promise<ValidatorRecord> {
-      const [lock, exempt, cooldown, keys, sitting, session] = await Promise.all([
-        api.query.Validator.ValidatorLocks.getValue(address, BEST),
-        api.query.Validator.StakeExemptAccounts.getValue(address, BEST),
+      const [bond, cooldown, keys, sitting, vote] = await Promise.all([
+        api.query.Validator.ValidatorBonds.getValue(address, BEST),
         api.query.Validator.RejoinCooldown.getValue(address, BEST),
         api.query.Session.NextKeys.getValue(address, BEST),
         api.query.Session.Validators.getValue(BEST),
-        api.query.Session.CurrentIndex.getValue(BEST),
+        api.query.Validator.VotedThisSession.getValue(address, BEST),
       ])
-      // im_online numbers heartbeats by the voter's place in this session's set
-      const seat = sitting.indexOf(address)
-      const heartbeat =
-        seat < 0
-          ? null
-          : (await api.query.ImOnline.ReceivedHeartbeats.getValue(session, seat, BEST)) === true
-
       return {
-        lock: lock
-          ? {
-              amount: lock.amount,
-              since: lock.lock_block,
-              until: lock.expiry_block,
-              status: lock.status.type,
-            }
-          : null,
-        // The entry holds a unit, which reads back as null, and a missing one as undefined
-        exempt: exempt !== undefined,
+        lock: bond ? { amount: bond.amount, until: bond.unlock_block ?? null, status: bond.status.type } : null,
         cooldown: cooldown ?? null,
-        keys: keys ? { grandpa: keys.grandpa, imOnline: keys.im_online } : null,
-        heartbeat,
+        keys: keys ? { grandpa: keys } : null,
+        voted: sitting.includes(address) ? vote !== undefined : null,
       }
     },
 
     async readKeys(hex: string): Promise<SessionKeys> {
-      const keys = await decodeKeys(hex)
-      return { grandpa: keys.grandpa, imOnline: keys.im_online }
+      return { grandpa: await decodeKeys(hex) }
     },
 
     async tokens(): Promise<Token[]> {
@@ -1605,6 +1611,7 @@ export function createPapiRepository(network: Network): ChainRepository {
     },
 
     async estimateFee(from: string, operation: Operation): Promise<bigint> {
+      await assertNetwork()
       return (await build(operation)).getEstimatedFees(getFakeTxCreator(from))
     },
 
@@ -1647,7 +1654,7 @@ export function createPapiRepository(network: Network): ChainRepository {
           reject(problem)
         }
         Promise.all([
-          build(operation),
+          assertNetwork().then(() => build(operation)),
           client._request<number, [string]>('system_accountNextIndex', [account.address]),
         ])
           .then(([tx, fromNode]) => {

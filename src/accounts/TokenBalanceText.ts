@@ -3,7 +3,7 @@ export function compactTokenBalance(formatted: string): string {
   const clean = formatted.replace(/,/g, '').trim()
   const match = clean.match(/^(-?)(\d+)(?:\.(\d+))?$/)
   if (!match) return formatted
-  const [, sign, integer, fraction = ''] = match
+  const [, sign = '', integer = '', fraction = ''] = match
   const groups: [number, string][] = [[12, 'T'], [9, 'B'], [6, 'M'], [3, 'K']]
   for (const [digits, suffix] of groups) {
     if (integer.length > digits) {

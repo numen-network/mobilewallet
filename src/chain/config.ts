@@ -7,6 +7,7 @@
 import wtmr from '@/assets/tokens/wtmr.svg'
 
 export const SS58_PREFIX = 14240
+export const MAINNET_GENESIS = '0x7b7c7b93a0454cf907b400703e67691394db8558bb07d470af3d0ac510d91904'
 
 /** Balances carry 18 decimals to stay EVM native, so every amount is a bigint. */
 export const DECIMALS = 18
@@ -74,8 +75,9 @@ export const NETWORKS: Record<NetworkId, Network> = {
 
 /**
  * Each deployment host serves one chain, so the address the wallet was loaded
- * from picks the network it opens on. Matching is exact. Anything else is
- * somebody running the wallet themselves, and their node is on their machine.
+ * from picks the network it opens on. Matching is exact. Local development
+ * hosts select local; other hosts fall back to mainnet. The mobile provider
+ * itself is explicitly mainnet-only.
  */
 const HOSTS: Record<string, NetworkId> = {
   'wallet.numen-network.org': 'mainnet',

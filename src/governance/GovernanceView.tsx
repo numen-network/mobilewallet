@@ -1,17 +1,12 @@
-import { useState, type ReactNode } from 'react'
 import type { Account } from '@/accounts/types'
 import {
   spendState,
-  SORT_LABELS,
   SORTS,
   type Held,
   type NotedPreimage,
   type Referendum,
-  type Sort,
   type Spend,
 } from '@/chain/governance'
-import { explorerGovernance } from '@/chain/config'
-import { useChain } from '@/chain/provider'
 import {
   useActiveIssuance,
   useBounties,
@@ -26,13 +21,10 @@ import {
 import type { AccountBalance } from '@/chain/types'
 import { cn } from '@/lib/cn'
 import { Empty } from '@/components/ui/empty'
-import { ArrowUpRight, Coins, Plus, LockOpen, Vote } from 'lucide-react'
+import { Vote } from 'lucide-react'
 import { FormScope, useDialog } from '@/ui/reopen'
-import { Select } from '@/ui/Select'
 import { SHELL } from '@/ui/shell'
-import { TabBar, TabPanel, Tabs, type TabOption } from '@/ui/Tabs'
-import { Tip } from '@/ui/Tip'
-import { ToolButton, ToolLink } from '@/ui/ToolButton'
+import { TabPanel, Tabs } from '@/ui/Tabs'
 import { voters } from './Voter'
 import {
   DepositModal,
@@ -67,17 +59,6 @@ type Modal =
   | { kind: 'claimAll' }
   | { kind: 'returnAll' }
 
-type Tab = 'referenda' | 'spends' | 'bounties' | 'deposits'
-
-const TABS: readonly TabOption<Tab>[] = [
-  { id: 'referenda', label: 'Referenda' },
-  { id: 'spends', label: 'Approved spends' },
-  { id: 'bounties', label: 'Bounties' },
-  { id: 'deposits', label: 'Deposits to return' },
-]
-
-const SORT_OPTIONS = Object.entries(SORT_LABELS).map(([value, label]) => ({ value, label }))
-
 /**
  * Nothing on this page belongs to one account, which is why the account doing
  * the signing is picked inside each dialog rather than carried in from a card.
@@ -89,7 +70,6 @@ export function GovernanceView({
   accounts: Account[]
   balances: Record<string, AccountBalance>
 }) {
-  const { network } = useChain()
   const mine = accounts.map((account) => account.address)
   const { data: referenda, isPending } = useReferenda()
   const { data: tracks } = useTracks()
@@ -100,8 +80,6 @@ export function GovernanceView({
   const { data: children } = useChildBounties()
   const { data: issuance } = useActiveIssuance()
   const head = useHead()
-  const [tab, setTab] = useState<Tab>('referenda')
-  const [sort, setSort] = useState<Sort>('state')
   const dialog = useDialog<Modal>()
   const { modal, close, open: setModal } = dialog
 
@@ -109,7 +87,7 @@ export function GovernanceView({
   const canSign = signers !== null
   // Confirming is still within the deciding period: votes can change the tally
   // and interrupt confirmation until the referendum is finalized.
-  const running = (referenda ?? []).filter((item) => item.state === 'deciding' || item.state === 'confirming').sort(SORTS[sort])
+  const running = (referenda ?? []).filter((item) => item.state === 'deciding' || item.state === 'confirming').sort(SORTS.state)
   const board = bounties ?? []
   // A spend already paid leaves a record behind that clears itself, and there
   // is nothing anybody can do about one whose window has shut
@@ -121,34 +99,12 @@ export function GovernanceView({
   // One tab over both, since a deposit is a deposit whatever is holding it
   const owed = [...(settled ?? []), ...(preimages ?? [])]
 
-  const counts: Record<Tab, number> = {
-    referenda: running.length,
-    spends: booked.length,
-    bounties: board.length,
-    deposits: owed.length,
-  }
-
   const actions = {
     onVote: (referendum: Referendum) => setModal({ kind: 'vote', referendum }),
     onRemoveVote: (referendum: Referendum) => setModal({ kind: 'removeVote', referendum }),
     onDeposit: (referendum: Referendum) => setModal({ kind: 'deposit', referendum }),
     onEdit: (referendum: Referendum) => setModal({ kind: 'editText', referendum }),
   }
-
-  // The row keeps every button whatever the tab shows, so idle carries the
-  // reason one has nothing to do
-  const pill = (label: string, icon: ReactNode, opens: Modal, idle: string | null = null) => (
-    <Tip text={canSign ? idle : 'No account here can sign'}>
-      <span className="inline-flex has-[:disabled]:cursor-not-allowed">
-        <ToolButton
-          icon={icon}
-          label={label}
-          disabled={!canSign || idle !== null}
-          onClick={() => setModal(opens)}
-        />
-      </span>
-    </Tip>
-  )
 
   return (
     <Tabs value="referenda" onChange={() => undefined}>

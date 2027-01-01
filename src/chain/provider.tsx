@@ -8,21 +8,8 @@ import {
   type ReactNode,
 } from 'react'
 import { createRepository } from './index'
-import { defaultNetwork, NETWORKS, type Network } from './config'
-import { addEndpoint, allNetworks, removeEndpoint } from './custom'
+import { NETWORKS, type Network } from './config'
 import type { ChainRepository } from './types'
-
-const NETWORK_KEY = 'numen-wallet-network'
-
-/** The endpoint the user picked last time. Anything unknown falls to the default. */
-function storedNetwork(networks: Network[]): string {
-  try {
-    const id = localStorage.getItem(NETWORK_KEY)
-    return networks.some((network) => network.id === id) ? id! : defaultNetwork()
-  } catch {
-    return defaultNetwork()
-  }
-}
 
 interface ChainContextValue {
   network: Network

@@ -24,14 +24,14 @@ export async function numenGraphQL<T>(
 
 export type IndexerHealth = { __typename: string }
 export function checkNumenIndexer(signal?: AbortSignal) {
-  return numenGraphQL<IndexerHealth>('query NumenIndexerHealth { __typename }', {}, { signal })
+  return numenGraphQL<IndexerHealth>('query NumenIndexerHealth { __typename }', {}, signal ? { signal } : {})
 }
 
 /** Discover indexer query field signatures without guessing pagination or schema fields. */
 export type IndexedField = { name: string; type: { kind: string; name: string | null; ofType: { kind: string; name: string | null } | null }; args: { name: string; type: { kind: string; name: string | null } }[] }
 export async function discover3DQueryFields(signal?: AbortSignal): Promise<IndexedField[]> {
   const result = await numenGraphQL<{ __schema: { queryType: { fields: IndexedField[] } } }>(
-    'query Numen3DFields { __schema { queryType { fields { name type { kind name ofType { kind name } } args { name type { kind name } } } } } }', {}, { signal },
+    'query Numen3DFields { __schema { queryType { fields { name type { kind name ofType { kind name } } args { name type { kind name } } } } } }', {}, signal ? { signal } : {},
   )
   return result.__schema.queryType.fields.filter(field => /minedObjects|meshTopologies|registrars/i.test(field.name))
 }

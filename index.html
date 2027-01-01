@@ -15,6 +15,8 @@
       use to anybody running their own node. That is a real widening, and what
       keeps it honest is that nothing here loads remote code to abuse it. Plain
       ws stays pinned to this machine, so nothing travels a network in the clear.
+      The HTTP RPC and GraphQL hosts are explicitly allowlisted for wallet reads;
+      script-src remains unchanged.
     -->
     <meta
       http-equiv="Content-Security-Policy"
@@ -24,7 +26,7 @@
         style-src 'self' 'unsafe-inline';
         img-src 'self' data: https:;
         font-src 'self';
-        connect-src 'self' wss: ws://127.0.0.1:* ws://localhost:*;
+        connect-src 'self' wss: ws://127.0.0.1:* ws://localhost:* http://127.0.0.1:* http://localhost:* https://rpc.numen-network.org https://testnet.rpc.numen-network.org https://graphql.numen-network.org https://testnet.graphql.numen-network.org;
         object-src 'none';
         base-uri 'none';
         frame-ancestors 'none';

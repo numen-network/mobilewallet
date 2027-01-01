@@ -11,14 +11,16 @@
     "test:watch": "vitest",
     "test:live": "vitest run --config vitest.live.config.ts",
     "e2e": "playwright test",
-    "papi:gen": "papi add numen -w ws://127.0.0.1:9944",
+    "papi:gen": "papi add numen -w wss://rpc.numen-network.org",
     "postinstall": "papi",
-    "mobile:build": "vite build",
+    "mobile:build": "tsc --noEmit && vite build",
     "mobile:sync": "pnpm run mobile:build && cap sync",
     "android": "cap open android",
     "ios": "cap open ios",
     "mobile:android": "pnpm run mobile:sync && cap open android",
-    "mobile:ios": "pnpm run mobile:sync && cap open ios"
+    "mobile:ios": "pnpm run mobile:sync && cap open ios",
+    "test:rpc": "vitest run --config vitest.rpc.config.ts",
+    "test:validator-ui": "playwright test e2e/validator.spec.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

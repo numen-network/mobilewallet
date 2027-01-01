@@ -42,12 +42,12 @@ describe('the network a deployment opens on', () => {
     expect(defaultNetwork()).toBe('testnet')
   })
 
-  it('falls to the local node anywhere else', () => {
+  it('uses local only on localhost and mainnet elsewhere', () => {
     servedFrom('localhost')
     expect(defaultNetwork()).toBe('local')
 
     servedFrom('wallet-preview.pages.dev')
-    expect(defaultNetwork()).toBe('local')
+    expect(defaultNetwork()).toBe('mainnet')
   })
 })
 

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NETWORKS, UNIT } from '@/chain/config'
 import { createMockRepository } from '@/chain/mock'
 import { publicKeyOf } from '@/lib/address'
@@ -26,41 +26,24 @@ describe('the call that brings funds back from the EVM', () => {
   })
 })
 
-describe('the chain the fee is priced on', () => {
+describe('read-only fee estimation', () => {
   const FROM = '0xf24FF3a9CF04c71Dbc94D0b566f7A27B94566cac'
+  afterEach(() => vi.unstubAllGlobals())
 
-  afterEach(() => {
-    delete (globalThis as { ethereum?: unknown }).ethereum
-  })
-
-  const answering = (chainId: string, asked: { method: string; params?: unknown[] }[]) => {
-    ;(globalThis as { ethereum?: unknown }).ethereum = {
-      request(args: { method: string; params?: unknown[] }) {
-        asked.push(args)
-        if (args.method === 'eth_chainId') return Promise.resolve(chainId)
-        return Promise.resolve(args.method === 'eth_estimateGas' ? '0x6086' : '0x3b9aca00')
-      },
-    }
+  for (const chainId of ['0x1', '0x7d1a']) {
+    it(`prices directly through the selected Numen RPC without contacting MetaMask (${chainId})`, async () => {
+      const facts = await createMockRepository().facts()
+      const request = vi.fn(async () => chainId)
+      vi.stubGlobal('ethereum', { request })
+      const fetch = vi.fn(async (_url: string, options: RequestInit) => {
+        const { method } = JSON.parse(String(options.body))
+        return { ok: true, json: async () => ({ result: method === 'eth_estimateGas' ? '0x6086' : '0x3b9aca00' }) }
+      })
+      vi.stubGlobal('fetch', fetch)
+      expect(await withdrawFee(NETWORKS.local, facts, FROM, `0x${KEY}`)).toBe(0x6086n * 0x3b9aca00n)
+      expect(request).not.toHaveBeenCalled()
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual(['http://127.0.0.1:9944', 'http://127.0.0.1:9944'])
+      expect(fetch.mock.calls.map(([, options]) => JSON.parse(String(options.body)).method)).toEqual(['eth_estimateGas', 'eth_gasPrice'])
+    })
   }
-
-  it('leaves MetaMask alone when it already sits on Numen', async () => {
-    const facts = await createMockRepository().facts()
-    const asked: { method: string; params?: unknown[] }[] = []
-    answering(`0x${facts.evmChainId.toString(16)}`, asked)
-
-    await withdrawFee(NETWORKS.local, facts, FROM, `0x${KEY}`)
-
-    expect(asked.some((args) => args.method === 'wallet_addEthereumChain')).toBe(false)
-  })
-
-  it('points MetaMask at Numen before pricing anything', async () => {
-    const facts = await createMockRepository().facts()
-    const asked: { method: string; params?: unknown[] }[] = []
-    answering('0x1', asked)
-
-    await withdrawFee(NETWORKS.local, facts, FROM, `0x${KEY}`)
-
-    const order = asked.map((args) => args.method)
-    expect(order.indexOf('wallet_addEthereumChain')).toBeLessThan(order.indexOf('eth_estimateGas'))
-  })
 })

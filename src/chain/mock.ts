@@ -25,7 +25,6 @@ import {
 import {
   depositFor,
   EMPTY_IDENTITY,
-  isQualified,
   type Registrar,
   type Registration,
   type Standing,
@@ -36,7 +35,8 @@ import {
 import type { WalletAccount } from '@/signing/types'
 import type { Bounty, ChildBounty } from './bounties'
 import {
-  stakeFor,
+  parseSessionKeys,
+  type ValidatorFacts,
   type SessionKeys,
   type ValidatorLock,
   type ValidatorRecord,
@@ -163,8 +163,10 @@ const FACTS: ChainFacts = {
     { track: 31, cap: 1_000_000n * UNIT },
     { track: 32, cap: 10_000_000n * UNIT },
   ],
-  validatorStake: 100_000_000n * UNIT,
-  validatorLockPeriod: (180 * 24 * 3600) / 10,
+}
+const VALIDATOR_FACTS: ValidatorFacts = {
+  minBond: 200_000n * UNIT,
+  unbondingDuration: (28 * 24 * 3600) / 10,
   maxValidators: 1_000,
   sessionPeriod: 600 / 10,
   sessionOffset: 0,
@@ -216,24 +218,17 @@ const decodeCall = (hex: string): Operation => {
 const callHashOf = (operation: Operation) => receipt(callText(operation))
 
 /**
- * The dev chain's Alice, its one genesis validator and its first registrar. Bob
- * stands in for an account prime has already waived the stake for. The dev
- * phrase restores both, which is how a test walks an invitation through.
+ * Public dev accounts used as deterministic fixtures. Alice starts with an
+ * active bond; Bob has no bond. The mock never transmits transactions.
  */
 const ALICE = 'nu7SVAyQhPoGBJfFg7di66oYTV2KVBBeCw3Gt9qTRE2zpSUyb'
 const BOB = 'nu5sKtuEZG5GH9emAghk9MTdVPBJbieEsSD8Z6UKkA45afKcv'
 
 const ALICE_KEYS: SessionKeys = {
   grandpa: '0x88dc3417d5058ec4b4503e0c12ea1a0a89be200fe98922423d4334014fa6b0ee',
-  imOnline: '0xd43593c715fdd31c61141abd04a99fd6822c8558854ccde39a5684e7a56da27d',
 }
 
-/** Two public keys back to back, which is all the mock checks a pasted blob for. */
-const splitKeys = (hex: string): SessionKeys => {
-  const blob = hex.trim()
-  if (!/^0x[0-9a-f]{128}$/i.test(blob)) throw new Error('Not the session keys this chain takes')
-  return { grandpa: `0x${blob.slice(2, 66)}`, imOnline: `0x${blob.slice(66)}` }
-}
+const splitKeys = parseSessionKeys
 
 /**
  * Two registrars, the automated one and a human one. The first sits on the
@@ -762,20 +757,15 @@ export function createMockRepository(): ChainRepository {
   const elected = [ALICE]
   let queued: string[] = []
   const stakes = new Map<string, ValidatorLock>()
-  const exempted = new Set<string>()
   const keysOf = new Map<string, SessionKeys>()
   const seedValidators = () => {
     queued = []
     stakes.clear()
     stakes.set(ALICE, {
-      amount: 0n,
-      since: NOW,
-      until: NOW + FACTS.validatorLockPeriod,
+      amount: VALIDATOR_FACTS.minBond,
+      until: null,
       status: 'Active',
     })
-    exempted.clear()
-    exempted.add(ALICE)
-    exempted.add(BOB)
     keysOf.clear()
     keysOf.set(ALICE, ALICE_KEYS)
   }
@@ -793,11 +783,10 @@ export function createMockRepository(): ChainRepository {
     const lock = stakes.get(address)
     return {
       lock: lock ? { ...lock } : null,
-      exempt: exempted.has(address),
       // Nobody is ever kicked here
       cooldown: null,
       keys: keysOf.get(address) ?? null,
-      heartbeat: sitting.includes(address) ? true : null,
+      voted: sitting.includes(address) ? true : null,
     }
   }
 
@@ -1024,28 +1013,24 @@ export function createMockRepository(): ChainRepository {
         if (elected.includes(who) || queued.includes(who)) {
           throw new Error('Validator: AlreadyValidator')
         }
-        if (elected.length + queued.length >= FACTS.maxValidators) {
+        if (elected.length + queued.length >= VALIDATOR_FACTS.maxValidators) {
           throw new Error('Validator: TooManyValidators')
         }
         if (!keysOf.has(who)) throw new Error('Validator: SessionKeysNotRegistered')
-        if (!isQualified(standingFor(who))) throw new Error('Validator: IdentityNotQualified')
-
-        const { amount, until } = stakeFor(
-          recordFor(who),
-          FACTS.validatorStake,
-          height,
-          FACTS.validatorLockPeriod,
-        )
-        if (from.free < amount) throw new Error('Validator: InsufficientBalance')
+        if (stakes.has(who)) throw new Error('Validator: ExistingBond')
+        const amount = operation.amount
+        if (amount < VALIDATOR_FACTS.minBond) throw new Error('Validator: BondBelowMinimum')
+        if (from.transferable <= amount + FEE) throw new Error('Validator: InsufficientBalance')
+        write(who, from.free - amount - FEE)
         queued.push(who)
-        stakes.set(who, { amount, since: height, until, status: 'Active' })
+        stakes.set(who, { amount, until: null, status: 'Active' })
         return
       }
       case 'requestExit': {
         const lock = stakes.get(account.address)
         if (!lock) throw new Error('Validator: NotValidator')
         if (lock.status !== 'Active') throw new Error('Validator: InvalidStatus')
-        stakes.set(account.address, { ...lock, status: 'ExitRequested' })
+        stakes.set(account.address, { ...lock, status: 'ExitRequested', until: sitting.includes(account.address) ? null : height + VALIDATOR_FACTS.unbondingDuration })
         queued = queued.filter((who) => who !== account.address)
         return
       }
@@ -1400,6 +1385,8 @@ export function createMockRepository(): ChainRepository {
     async facts(): Promise<ChainFacts> {
       return FACTS
     },
+
+    async validatorFacts(): Promise<ValidatorFacts> { return VALIDATOR_FACTS },
 
     // Invented like everything else here, and steady so it reads as a stub
     async reach(): Promise<Reach> {

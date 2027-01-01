@@ -27,6 +27,6 @@ export default defineConfig({
     setupFiles: ['./src/test-setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
     // The live suite needs a node on the other end, so it runs on its own
-    exclude: ['**/node_modules/**', 'src/**/*.live.test.ts'],
+    exclude: ['**/node_modules/**', 'src/**/*.live.test.ts', 'src/**/*.rpc.test.ts'],
   },
 })

@@ -1,111 +1,85 @@
-/**
- * pallet_validator decides who votes on finality and pallet_session swaps the
- * voters on a fixed period. A boundary picks the set for the session after the
- * one it starts, so whatever is signed now reaches the votes two boundaries on.
- */
-
+/** Validator bonds are held in escrow, and unlock only after departure and unbonding. */
 export type LockStatus = 'Active' | 'ExitRequested' | 'Kicked'
 
 export interface ValidatorLock {
   amount: bigint
-  since: number
-  /** Moves out on every renewal for as long as the status stays Active. */
-  until: number
+  /** Runtime-scheduled unlock block; null while not yet scheduled. */
+  until: number | null
   status: LockStatus
 }
 
 export interface SessionKeys {
   grandpa: string
-  imOnline: string
 }
 
 export interface ValidatorSet {
-  /** Voting this session. */
   sitting: string[]
-  /** Picked at the last boundary to vote from the next one. */
   elected: string[]
   queued: string[]
 }
 
 export interface ValidatorRecord {
   lock: ValidatorLock | null
-  exempt: boolean
-  /** The last block a kicked account is still barred at. The record stays until it joins again. */
   cooldown: number | null
   keys: SessionKeys | null
-  /** Null unless the account votes this session. */
-  heartbeat: boolean | null
+  /** Verified GRANDPA vote in the current session; null outside the sitting set. */
+  voted: boolean | null
 }
 
-/** The first block after the head that starts a session, the way PeriodicSessions counts. */
+export interface ValidatorFacts {
+  minBond: bigint
+  unbondingDuration: number
+  maxValidators: number
+  sessionPeriod: number
+  sessionOffset: number
+}
+
 export function nextBoundary(height: number, period: number, offset: number): number {
   if (height < offset) return offset
   return offset + (Math.floor((height - offset) / period) + 1) * period
 }
 
-/**
- * The block a change signed now first shows in this account's votes. An account
- * already picked for the next session votes as picked through it, so the change
- * waits a session longer. Null for an account that is neither voting nor picked.
- */
-export function handoverAt(
-  set: ValidatorSet,
-  address: string,
-  boundary: number,
-  period: number,
-): number | null {
+export function handoverAt(set: ValidatorSet, address: string, boundary: number, period: number): number | null {
   if (set.elected.includes(address)) return boundary + period
   if (set.sitting.includes(address)) return boundary
   return null
 }
 
-/**
- * What joining now locks and until when, the way Validator.lock works it out. A
- * lock still running is refreshed rather than replaced, and the refresh keeps
- * whichever amount and expiry bind harder.
- */
-export function stakeFor(
-  record: ValidatorRecord,
-  stake: bigint,
-  height: number,
-  period: number,
-): { amount: bigint; until: number } {
-  const required = record.exempt ? 0n : stake
-  const fresh = height + period
-  const previous = record.lock
-  if (!previous) return { amount: required, until: fresh }
-  return {
-    amount: previous.amount > required ? previous.amount : required,
-    until: Math.max(previous.until, fresh),
-  }
+/** Only a single GRANDPA public key is registered by the current runtime. */
+export function parseSessionKeys(hex: string): SessionKeys {
+  const value = hex.trim()
+  if (!/^0x[0-9a-f]{64}$/i.test(value)) throw new Error('Not the session keys this chain takes')
+  return { grandpa: value.toLowerCase() }
 }
 
-/** The checks Validator.lock runs before it takes anybody, in its order. */
-export const GATES = ['membership', 'seats', 'keys', 'identity', 'cooldown', 'balance'] as const
-
+export const GATES = ['membership', 'bond', 'seats', 'keys', 'cooldown', 'minimum', 'balance'] as const
 export type Gate = (typeof GATES)[number]
 
 export interface Candidate {
   address: string
   set: ValidatorSet
   record: ValidatorRecord
-  qualified: boolean
-  free: bigint
-  /** What joining locks, which is what the free balance has to cover. */
+  transferable: bigint
   amount: bigint
   height: number
+  minBond: bigint
   maxValidators: number
 }
 
+/**
+ * Wallet preflight, not consensus. Existing exit/kicked bonds remain visible,
+ * but re-bonding before payout is deliberately not offered by this wallet.
+ * The chain itself is the final authority.
+ */
 export function gatesFor(candidate: Candidate): Record<Gate, boolean> {
   const { address, set, record } = candidate
   return {
-    membership: !set.elected.includes(address) && !set.queued.includes(address),
+    membership: !set.sitting.includes(address) && !set.elected.includes(address) && !set.queued.includes(address),
+    bond: record.lock === null,
     seats: set.elected.length + set.queued.length < candidate.maxValidators,
     keys: record.keys !== null,
-    identity: candidate.qualified,
-    // The call lands a block past the head at the earliest
     cooldown: record.cooldown === null || record.cooldown <= candidate.height,
-    balance: candidate.free >= candidate.amount,
+    minimum: candidate.amount >= candidate.minBond && candidate.amount < (1n << 128n),
+    balance: candidate.transferable > candidate.amount,
   }
 }

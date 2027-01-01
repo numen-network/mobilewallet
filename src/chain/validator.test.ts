@@ -4,7 +4,7 @@ import {
   gatesFor,
   handoverAt,
   nextBoundary,
-  stakeFor,
+  parseSessionKeys,
   type Candidate,
   type ValidatorRecord,
   type ValidatorSet,
@@ -12,8 +12,7 @@ import {
 
 const ME = 'nu3oNksEGXV3Tsr4sBeRUpcfA5zYp4VvZ7t9uKVPMAe2UCo98'
 const OTHER = 'nu2uaQWzSyDzXHrgd78sQL2871qL2LpPU6kHeeb4ETtXfnASg'
-const STAKE = 100_000_000n * UNIT
-const PERIOD = 1_555_200
+const STAKE = 200_000n * UNIT
 
 const set = (over: Partial<ValidatorSet> = {}): ValidatorSet => ({
   sitting: [OTHER],
@@ -24,10 +23,9 @@ const set = (over: Partial<ValidatorSet> = {}): ValidatorSet => ({
 
 const record = (over: Partial<ValidatorRecord> = {}): ValidatorRecord => ({
   lock: null,
-  exempt: false,
   cooldown: null,
-  keys: { grandpa: '0x01', imOnline: '0x02' },
-  heartbeat: null,
+  keys: { grandpa: '0x01' },
+  voted: null,
   ...over,
 })
 
@@ -60,34 +58,13 @@ describe('when a change signed now reaches the votes', () => {
   })
 })
 
-describe('what joining locks', () => {
-  it('locks the stake for the whole period from a clean start', () => {
-    expect(stakeFor(record(), STAKE, 1_000, PERIOD)).toEqual({
-      amount: STAKE,
-      until: 1_000 + PERIOD,
-    })
-  })
-
-  it('locks nothing for an exempt account', () => {
-    expect(stakeFor(record({ exempt: true }), STAKE, 1_000, PERIOD).amount).toBe(0n)
-  })
-
-  it('keeps whatever a running lock holds harder', () => {
-    const running = record({
-      exempt: true,
-      lock: { amount: STAKE, since: 0, until: 9_000_000, status: 'ExitRequested' },
-    })
-    expect(stakeFor(running, STAKE, 1_000, PERIOD)).toEqual({ amount: STAKE, until: 9_000_000 })
-  })
-
-  it('moves a running lock out to a fresh period and up to the stake', () => {
-    const running = record({
-      lock: { amount: 0n, since: 0, until: 2_000, status: 'Kicked' },
-    })
-    expect(stakeFor(running, STAKE, 1_000, PERIOD)).toEqual({
-      amount: STAKE,
-      until: 1_000 + PERIOD,
-    })
+describe('the current session key format', () => {
+  it('accepts exactly a single 32-byte GRANDPA key', () => {
+    const key = `0x${'ab'.repeat(32)}`
+    expect(parseSessionKeys(key)).toEqual({ grandpa: key })
+    expect(() => parseSessionKeys(key + 'cd'.repeat(32))).toThrow()
+    expect(() => parseSessionKeys('0x1234')).toThrow()
+    expect(() => parseSessionKeys(key.slice(2))).toThrow()
   })
 })
 
@@ -96,8 +73,8 @@ describe('the checks lock runs before it takes an account', () => {
     address: ME,
     set: set(),
     record: record(),
-    qualified: true,
-    free: STAKE,
+    transferable: STAKE + UNIT,
+    minBond: STAKE,
     amount: STAKE,
     height: 1_000,
     maxValidators: 1_000,
@@ -118,18 +95,19 @@ describe('the checks lock runs before it takes an account', () => {
     expect(failing({ set: set({ queued: [ME] }) })).toEqual(['membership'])
   })
 
-  it('lets back in an account that only sits, since it is on its way out', () => {
-    expect(failing({ set: set({ sitting: [ME] }) })).toEqual([])
+  it('blocks a sitting account from a second bond', () => {
+    expect(failing({ set: set({ sitting: [ME] }) })).toEqual(['membership'])
   })
 
   it('counts the queue against the seats', () => {
     expect(failing({ set: set({ queued: [OTHER] }), maxValidators: 2 })).toEqual(['seats'])
   })
 
-  it('wants keys, a checked identity and the stake', () => {
+  it('requires keys, minimum bond and transferable funds with room for fees', () => {
     expect(failing({ record: record({ keys: null }) })).toEqual(['keys'])
-    expect(failing({ qualified: false })).toEqual(['identity'])
-    expect(failing({ free: STAKE - 1n })).toEqual(['balance'])
+    expect(failing({ amount: STAKE - 1n })).toEqual(['minimum'])
+    expect(failing({ transferable: STAKE })).toEqual(['balance'])
+    expect(failing({ record: record({ lock: { amount: STAKE, until: null, status: 'ExitRequested' } }) })).toEqual(['bond'])
   })
 
   it('bars a kicked account through the last block of its cooldown', () => {

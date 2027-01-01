@@ -25,7 +25,7 @@ import { getTxCreator } from 'polkadot-api/tx-creator'
 import { getWsProvider } from 'polkadot-api/ws'
 import { publicKeyOf, toNumenAddress } from '@/lib/address'
 import type { WalletAccount } from '@/signing/types'
-import { NETWORKS, SS58_PREFIX, UNIT } from './config'
+import { MAINNET_GENESIS, NETWORKS, SS58_PREFIX, UNIT } from './config'
 import { dumpBytes, metadataDump, remarkBytes, type Motion } from './governance'
 import { depositFor, EMPTY_IDENTITY, isQualified, labelOf } from './identity'
 import { createPapiRepository } from './papi'
@@ -45,7 +45,14 @@ import { scheduleOver } from './vesting'
  * and one left running long enough stops answering. Point this at a fresh one
  * rather than restarting whatever is on the default port.
  */
+if (process.env.NUMEN_ALLOW_MUTATING_TESTS !== '1') {
+  throw new Error('Set NUMEN_ALLOW_MUTATING_TESTS=1 only for a disposable local dev chain')
+}
 const RPC = process.env.NUMEN_RPC ?? NETWORKS.local.rpc
+const endpoint = new URL(RPC)
+if (endpoint.protocol !== 'ws:' || !['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)) {
+  throw new Error('Mutation tests require a disposable local dev chain, not a remote RPC')
+}
 
 const repository = createPapiRepository({ ...NETWORKS.local, rpc: RPC })
 const raw = createClient(getWsProvider(RPC))
@@ -80,9 +87,7 @@ const send = (operation: Operation) =>
 
 /** Calls the wallet has no business making, which prime makes here instead. */
 const asPrime = (
-  tx:
-    | ReturnType<typeof api.tx.Identity.add_registrar>
-    | ReturnType<typeof api.tx.Validator.set_stake_exempt>,
+  tx: ReturnType<typeof api.tx.Identity.add_registrar>,
 ) =>
   new Promise<void>((resolve, reject) => {
     const sub = tx.createSubmitAndWatch(alice.signer).subscribe({
@@ -109,6 +114,9 @@ const blockAfter = async (parent: string) => {
 }
 
 beforeAll(async () => {
+  if ((await raw.getChainSpecData()).genesisHash.toLowerCase() === MAINNET_GENESIS) {
+    throw new Error('Refusing to run transaction tests on Numen Mainnet')
+  }
   await cryptoWaitReady()
   const pair = new Keyring({ type: 'sr25519' }).addFromUri('//Alice')
   alice = {
@@ -981,9 +989,7 @@ describe('delegation on every track', () => {
 })
 
 /**
- * Bob takes a seat beside the one validator a dev chain starts with. He holds a
- * fraction of the stake, so prime waives it for him first. That is an
- * invitation, and none of the wallet's business.
+ * Bob takes a seat on a disposable funded dev chain using an explicit bond.
  */
 describe('validators', () => {
   const fresh = createPapiRepository({ ...NETWORKS.local, rpc: RPC })
@@ -1008,7 +1014,7 @@ describe('validators', () => {
    * GRANDPA vote, so finality stalls until he is gone again.
    */
   const clearOfBoundary = async () => {
-    const { sessionPeriod, sessionOffset } = await fresh.facts()
+    const { sessionPeriod, sessionOffset } = await fresh.validatorFacts()
     for (;;) {
       const height = await api.query.System.Number.getValue({ at: 'best' })
       if (nextBoundary(height, sessionPeriod, sessionOffset) - height > 8) return
@@ -1016,31 +1022,25 @@ describe('validators', () => {
     }
   }
 
-  it('reads the one validator a dev chain starts with, exempt and staking nothing', async () => {
+  it('reads the validator set and bond configuration', async () => {
     const [set, record, facts] = await Promise.all([
       fresh.validators(),
       fresh.validatorOf(alice.address),
-      fresh.facts(),
+      fresh.validatorFacts(),
     ])
 
     expect(set.sitting).toContain(alice.address)
-    expect(set.elected).toContain(alice.address)
-    expect(record.lock?.status).toBe('Active')
-    expect(record.exempt).toBe(true)
-    expect(record.cooldown).toBeNull()
-    expect(record.lock?.amount).toBe(0n)
-    // Renewals only ever push the expiry further out
-    expect(record.lock!.until - record.lock!.since).toBeGreaterThanOrEqual(facts.validatorLockPeriod)
-    // She sits, so there is a heartbeat to ask about either way
-    expect(typeof record.heartbeat).toBe('boolean')
-    expect(facts.validatorStake).toBeGreaterThan(0n)
+    expect(record.keys?.grandpa).toMatch(/^0x[0-9a-f]{64}$/i)
+    expect(typeof record.voted).toBe('boolean')
+    expect(facts.minBond).toBeGreaterThan(0n)
+    expect(facts.unbondingDuration).toBeGreaterThan(0)
     expect(facts.maxValidators).toBeGreaterThan(set.elected.length)
     expect(facts.sessionPeriod).toBeGreaterThan(0)
   })
 
   it('reads a blob of keys the way the chain stores them, and nothing else', async () => {
     const { keys } = await fresh.validatorOf(alice.address)
-    const blob = `${keys!.grandpa}${keys!.imOnline.slice(2)}`
+    const blob = keys!.grandpa
 
     expect(await fresh.readKeys(blob)).toEqual(keys)
     await expect(fresh.readKeys(blob.slice(0, -2))).rejects.toThrow()
@@ -1064,34 +1064,18 @@ describe('validators', () => {
     expect((await fresh.validatorOf(bob.address)).keys).toEqual(await fresh.readKeys(keys))
   })
 
-  it('joins and leaves once prime has waived the stake', { timeout: 400_000 }, async () => {
-    const bobInfo = { ...info, display: 'Bob' }
-    await put({ kind: 'registerIdentity', info: bobInfo, registrar: null }, bob)
-    await put({
-      kind: 'provideJudgement',
-      registrar: 0,
-      target: bob.address,
-      judgement: 'Reasonable',
-      info: bobInfo,
-    })
-    expect(isQualified(await fresh.standingOf(bob.address))).toBe(true)
-
-    await asPrime(api.tx.Validator.set_stake_exempt({ who: bob.address, exempt: true }))
-    expect((await fresh.validatorOf(bob.address)).exempt).toBe(true)
-
+  it('joins and requests exit through an explicit bond', { timeout: 400_000 }, async () => {
+    const { minBond } = await fresh.validatorFacts()
+    // This suite requires a disposable, funded dev chain.
+    await put({ kind: 'transfer', to: bob.address, amount: minBond + UNIT }, alice)
     await clearOfBoundary()
-    await put({ kind: 'lockStake' }, bob)
-    expect((await fresh.validators()).queued).toContain(bob.address)
+    await put({ kind: 'lockStake', amount: minBond }, bob)
     const joined = await fresh.validatorOf(bob.address)
     expect(joined.lock?.status).toBe('Active')
-    expect(joined.lock?.amount).toBe(0n)
+    expect(joined.lock?.amount).toBe(minBond)
 
     await put({ kind: 'requestExit' }, bob)
-    expect((await fresh.validators()).queued).not.toContain(bob.address)
     expect((await fresh.validatorOf(bob.address)).lock?.status).toBe('ExitRequested')
-
-    await asPrime(api.tx.Validator.set_stake_exempt({ who: bob.address, exempt: false }))
-    expect((await fresh.validatorOf(bob.address)).exempt).toBe(false)
   })
 
   it('prices every validator call through the runtime', async () => {
@@ -1099,10 +1083,10 @@ describe('validators', () => {
     const calls: Operation[] = [
       {
         kind: 'setKeys',
-        keys: `${keys!.grandpa}${keys!.imOnline.slice(2)}`,
+        keys: keys!.grandpa,
         proof: `0x${'00'.repeat(128)}`,
       },
-      { kind: 'lockStake' },
+      { kind: 'lockStake', amount: (await fresh.validatorFacts()).minBond },
       { kind: 'requestExit' },
     ]
 

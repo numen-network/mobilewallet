@@ -35,7 +35,7 @@ export function TokenLogo({ symbol, size = 40 }: { symbol: string; size?: number
   const colors = useMemo(() => {
     let hash = 0
     for (const char of normalized) hash = ((hash * 31) + char.charCodeAt(0)) >>> 0
-    return PALETTE[hash % PALETTE.length]
+    return PALETTE[hash % PALETTE.length] ?? PALETTE[0]
   }, [normalized])
   const logoUrl = candidates[candidateIndex]
   return <span aria-label={`${normalized} token logo`} className="inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full font-bold" style={{ width: size, height: size, backgroundColor: colors[0], color: colors[1], fontSize: size * 0.48 }}>

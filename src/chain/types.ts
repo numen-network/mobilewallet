@@ -18,7 +18,7 @@ import type {
   Subs,
   UsernameAuthority,
 } from './identity'
-import type { SessionKeys, ValidatorRecord, ValidatorSet } from './validator'
+import type { SessionKeys, ValidatorFacts, ValidatorRecord, ValidatorSet } from './validator'
 import type { Vesting, VestingSchedule } from './vesting'
 
 /**
@@ -241,8 +241,8 @@ export type Operation =
    * signed over the account it was made for, so no other account can use it.
    */
   | { kind: 'setKeys'; keys: string; proof: string }
-  | { kind: 'lockStake' }
-  /** Stops the renewals. The stake stays locked until the lock runs out. */
+  | { kind: 'lockStake'; amount: bigint }
+  /** Requests departure; the runtime schedules unbonding. */
   | { kind: 'requestExit' }
   | { kind: 'vote'; poll: number; ballot: Ballot }
   | { kind: 'removeVote'; track: number; poll: number }
@@ -467,20 +467,13 @@ export interface ChainFacts {
   maxSuffixLength: number
   minVestedTransfer: bigint
   spenders: Spender[]
-  /** What joining the validator set locks from an account prime has not exempted. */
-  validatorStake: bigint
-  /** Blocks a validator lock runs for, counted again on every renewal. */
-  validatorLockPeriod: number
-  /** Seats in the validator set, the queue included. */
-  maxValidators: number
-  sessionPeriod: number
-  sessionOffset: number
 }
 
 export interface ChainRepository {
   reach(): Promise<Reach>
   /** Runtime constants, which change only when the runtime does. */
   facts(): Promise<ChainFacts>
+  validatorFacts(): Promise<ValidatorFacts>
   subscribeHead(onHead: (head: ChainHead) => void): Unsubscribe
   subscribeBalance(address: string, onBalance: (balance: AccountBalance) => void): Unsubscribe
   estimateFee(from: string, operation: Operation): Promise<bigint>

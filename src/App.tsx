@@ -6,19 +6,16 @@ import { IndexerStatus } from '@/graphql/IndexerStatus'
 import { usingMock } from '@/chain'
 import { EndpointModal } from '@/chain/EndpointModal'
 import { useChain } from '@/chain/provider'
-import { useBalances, useFacts, useHead, useReach } from '@/chain/queries'
-import { quality, type Quality } from '@/chain/reach'
-import { lockedOf, totalOf, ZERO_BALANCE, type Token } from '@/chain/types'
-import { addToMetaMask, metaMask, refusalMessage, wasRejected } from '@/evm/metamask'
-import { connectMobileMetaMask, openNumenWebWalletInMetaMask } from '@/evm/mobileWalletConnect'
+import { useBalances, useFacts } from '@/chain/queries'
+import { totalOf, type Token } from '@/chain/types'
+import { addToMetaMask, metaMask } from '@/evm/metamask'
+import { connectMobileMetaMask } from '@/evm/mobileWalletConnect'
 import { importMetaMaskWatchAccount } from '@/accounts/importMetaMaskWatch'
 import { formatAmount } from '@/lib/balance'
 import { plural } from '@/lib/plural'
 import { cn } from '@/lib/cn'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
-import { CAPTION } from '@/components/ui/field'
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Footer } from '@/ui/Footer'
 import WalletMetamask from '@web3icons/react/icons/wallets/WalletMetamask'
 import {
@@ -37,15 +34,10 @@ import {
   type LucideIcon,
   Plus,
   RefreshCw,
-  Signature,
-  SignalHigh,
-  SignalLow,
-  SignalMedium,
-  SignalZero,
   ChevronDown,
   Settings2,
+  ServerCog,
   Settings,
-  ShieldCheck,
   Trash2,
   X,
   Pencil,
@@ -58,11 +50,8 @@ import {
 } from 'lucide-react'
 import { ConfirmModal, PromptModal } from '@/ui/PromptModal'
 import { FormScope, useDialog } from '@/ui/reopen'
-import { Select } from '@/ui/Select'
 import { SHELL } from '@/ui/shell'
-import { TabBar, TabPanel, Tabs, type TabOption } from '@/ui/Tabs'
-import { Tip } from '@/ui/Tip'
-import { ToolButton } from '@/ui/ToolButton'
+import { TabPanel, Tabs } from '@/ui/Tabs'
 import { ToastHost, toast, toastProblem } from '@/ui/Toast'
 import { AddAccountModal } from '@/accounts/AddAccountModal'
 import { FromJsonModal } from '@/accounts/FromJsonModal'
@@ -104,8 +93,7 @@ import { useAccounts } from '@/accounts/useAccounts'
 import { Identicon } from '@/ui/Identicon'
 import { shorten } from '@/lib/address'
 import { CopyButton } from '@/ui/CopyButton'
-import { canSend, signersFor, type Account } from '@/accounts/types'
-import type { CardAction } from '@/accounts/AccountCard'
+import { canSend, signersFor } from '@/accounts/types'
 
 const EXPLORER_URL = 'https://explorer.numen-network.org/'
 
@@ -159,86 +147,6 @@ type Modal =
   | { kind: 'deleteGroup'; id: string }
 
 /** How much of the signal is lit, in what colour, and what to call it. */
-const GRADE: Record<Quality, { lit: LucideIcon; tint: string; word: string }> = {
-  good: { lit: SignalHigh, tint: 'text-good', word: 'good link' },
-  fair: { lit: SignalMedium, tint: 'text-warn', word: 'a slow link' },
-  poor: { lit: SignalLow, tint: 'text-destructive', word: 'a bad link' },
-}
-
-const SIGNAL_BOX = '-2.5 2 24 24'
-
-/**
- * The lit bars over all of them faint, so what is missing reads as clearly as
- * what is there. The box hangs off centre because the glyph does, Lucide draws
- * the bars into the bottom left of it and centring the box would leave them low
- * and left of whatever sits beside them.
- */
-function SignalBars({ lit: Lit, className }: { lit: LucideIcon; className: string }) {
-  const layer = 'col-start-1 row-start-1 size-full'
-
-  return (
-    <span className={cn('grid', className)}>
-      <SignalHigh viewBox={SIGNAL_BOX} className={cn(layer, 'opacity-25')} strokeWidth={2.6} />
-      <Lit viewBox={SIGNAL_BOX} className={layer} strokeWidth={2.6} />
-    </span>
-  )
-}
-
-/** Which node the wallet talks to, whether it shipped with one or was told. */
-function EndpointPicker({ onAdd }: { onAdd: () => void }) {
-  const { network, networks, setNetwork } = useChain()
-  const head = useHead()
-  const { data: reach } = useReach()
-  // The mock issues blocks too, so an arriving head proves nothing about a node
-  const connected = !usingMock && head !== null
-  const grade = connected && reach ? quality(reach) : null
-  // The pill has room for the bars and a number, the rest of it goes on hover
-  const health = reach
-    ? `, ${GRADE[grade ?? 'poor'].word}, ${plural(reach.peers, 'peer')}${
-        reach.syncing ? ', still catching up' : ''
-      }`
-    : ''
-
-  return (
-    <>
-      <Select
-        value={network.id}
-        onValueChange={setNetwork}
-        options={networks.map((option) => ({ value: option.id, label: option.name }))}
-        label="RPC endpoint"
-        hint={usingMock ? 'Nothing is connected, balances are invented' : `${network.rpc}${health}`}
-        variant="pill"
-      >
-        <SignalBars
-          lit={grade ? GRADE[grade].lit : SignalZero}
-          className={cn('size-3.5 shrink-0', grade ? GRADE[grade].tint : 'text-dim')}
-        />
-        {reach && <span className="text-dim tabular-nums">{Math.round(reach.ms)} ms</span>}
-      </Select>
-
-      <Tip text="Add an endpoint">
-        <Button type="button" variant="ghost" size="icon" aria-label="Add an endpoint" onClick={onAdd}>
-          <Plus />
-        </Button>
-      </Tip>
-
-      {usingMock && (
-        <Tip text="No node is attached. Every balance on this page is made up">
-          <Badge variant="destructive">
-            mock data
-          </Badge>
-        </Tip>
-      )}
-    </>
-  )
-}
-
-/**
- * The EVM side of Numen is MetaMask's job. One click hands it the network so
- * the wallet never has to carry a second signing stack.
- */
-
-
 function AccountStartChoices({ onCreate, onImport, onConnect, busy = false }: { onCreate: () => void; onImport: () => void; onConnect: () => void; busy?: boolean }) {
   const choices = [
     { title: 'Create New Account', description: 'Create a new Numen account.', icon: <Plus className="size-5" />, action: onCreate },
@@ -266,11 +174,12 @@ function AccountStart({ onCreate, onImport }: { onCreate: () => void; onImport: 
         const provider = metaMask()
         if (!provider) throw new Error('MetaMask browser extension not found.')
         const accounts = await provider.request({ method: 'eth_requestAccounts' }) as string[]
-        if (!accounts.length) throw new Error('MetaMask did not share an address.')
+        if (!accounts[0]) throw new Error('MetaMask did not share an address.')
         const result = importMetaMaskWatchAccount(accounts[0])
         toast(result === 'created' ? 'MetaMask account added.' : 'MetaMask account already exists.')
       } else {
         const addresses = await connectMobileMetaMask()
+        if (!addresses[0]) throw new Error('MetaMask did not share an address.')
         if (!facts) throw new Error('Numen network information is still loading. Please retry.')
         await addToMetaMask(network, facts)
         const result = importMetaMaskWatchAccount(addresses[0])
@@ -281,33 +190,6 @@ function AccountStart({ onCreate, onImport }: { onCreate: () => void; onImport: 
     } finally { setBusy(false) }
   }
   return <AccountStartChoices onCreate={onCreate} onImport={onImport} onConnect={() => void connect()} busy={busy} />
-}
-
-function MetaMaskButton() {
-  const { network } = useChain()
-  const { data: facts } = useFacts()
-  const [busy, setBusy] = useState(false)
-  const add = async () => {
-    if (busy) return
-    setBusy(true)
-    try {
-      if (Capacitor.isNativePlatform()) {
-        toast('Connecting to MetaMask Mobile… approve the request in MetaMask.')
-        const approvedAddresses = await connectMobileMetaMask()
-        const imported = importMetaMaskWatchAccount(approvedAddresses[0])
-        toast(imported === 'created' ? 'MetaMask account linked. Approve EVM transactions in MetaMask.' : 'MetaMask EVM account is already in Numen Wallet.')
-      }
-      if (!facts) throw new Error('Numen network information is still loading. Reopen and try again.')
-      await addToMetaMask(network, facts)
-      toast('Numen Network is selected in MetaMask')
-    } catch (error) {
-      if (!wasRejected(error)) {
-        const detail = error instanceof Error ? error.message : String(error)
-        toastProblem(`MetaMask connection: ${detail}. If network addition is unsupported through WalletConnect, add Numen directly in MetaMask network settings (Chain ID 32026), then retry.`)
-      }
-    } finally { setBusy(false) }
-  }
-  return <ToolButton icon={<WalletMetamask className="size-5" />} label={busy ? 'Connecting…' : 'Add to MetaMask'} disabled={busy} onClick={() => void add()} />
 }
 
 type View = 'accounts' | 'registry' | 'verify' | 'blocks' | 'activity' | 'governance'
@@ -420,27 +302,6 @@ function ComingSoon({ title, description, Icon, section }: { title: string; desc
   )
 }
 
-function Stat({ label, planck, lead = false }: { label: string; planck: bigint; lead?: boolean }) {
-  const { data: facts } = useFacts()
-
-  return (
-    <div>
-      <div className={CAPTION}>{label}</div>
-      <div
-        className={cn(
-          'mt-1 font-mono font-semibold tracking-tight',
-          lead ? 'text-3xl max-[560px]:text-2xl' : 'text-xl text-muted-foreground',
-        )}
-      >
-        {formatAmount(planck, { precision: 2 })}
-        <span className={cn('ml-1 font-semibold', lead ? 'text-sm text-muted-foreground' : 'text-[11px] text-dim')}>
-          {facts?.symbol ?? ''}
-        </span>
-      </div>
-    </div>
-  )
-}
-
 const DELEGATE_PARAM = 'delegate'
 
 /** A `?delegate=` link opens the delegation dialog with the delegate filled in. */
@@ -450,7 +311,7 @@ function linkedDelegation(): Modal | null {
 }
 
 export function App() {
-  const { accounts, byAddress, groups, connectExtension } = useAccounts()
+  const { accounts, byAddress, connectExtension } = useAccounts()
   const store = useAccountsStore()
   const dialog = useDialog<Modal>(linkedDelegation)
   const { modal, close, open: setModal } = dialog
@@ -542,19 +403,8 @@ export function App() {
   const activeAccount = accounts.find((account) => account.address === activeAddress) ?? accounts[0]
   const balances = useBalances(addresses, refreshNonce)
   const facts = useFacts()
-
-  const summary = accounts.reduce(
-    (totals, account) => {
-      const balance = balances[account.address]
-      if (!balance) return totals
-      return {
-        total: totals.total + totalOf(balance),
-        transferable: totals.transferable + balance.transferable,
-        locked: totals.locked + lockedOf(balance),
-      }
-    },
-    { total: 0n, transferable: 0n, locked: 0n },
-  )
+  const activeBalance = activeAccount ? balances[activeAccount.address] : undefined
+  const nativeBalanceText = hideBalances ? '••••' : activeBalance ? formatAmount(totalOf(activeBalance), {precision:2}) : '—'
 
   const selected =
     modal && 'address' in modal && modal.address ? byAddress.get(modal.address) : undefined
@@ -577,13 +427,6 @@ export function App() {
     close()
   }
 
-  // Stable, so a card can skip re-rendering while a drag reflows the board
-  const open = useMemo(
-    () => (action: CardAction, account: Account) =>
-      setModal({ kind: action, address: account.address }),
-    [],
-  )
-
   return (
     <Tabs value={view} onChange={(next) => { setView(next) }}>
       <header ref={setHeader} className="sticky top-0 z-40 border-b border-border bg-card pt-[max(0px,env(safe-area-inset-top,0px))]">
@@ -591,6 +434,7 @@ export function App() {
           <div className="flex items-center gap-2.5 text-[15px] font-bold tracking-tight">
             <img src={logo} width={22} height={22} alt="" />
             Numen Wallet
+            {usingMock && <Badge variant="destructive">Test data</Badge>}
           </div>
 
 
@@ -613,9 +457,9 @@ export function App() {
         <main className={cn(SHELL, 'grow pt-20')}>
           <Empty className="mx-auto mt-0 max-w-md border-solid">
             <EmptyHeader>
-              <EmptyTitle className="font-bold">This endpoint answers for a different chain.</EmptyTitle>
+              <EmptyTitle className="font-bold">Could not read Numen network information.</EmptyTitle>
               <EmptyDescription>{(facts.error as Error).message}</EmptyDescription>
-              <EmptyDescription>Pick another endpoint from the header.</EmptyDescription>
+              <button type="button" onClick={() => void facts.refetch()} className="rounded-lg bg-primary px-4 py-2 text-primary-foreground">Retry connection</button>
             </EmptyHeader>
           </Empty>
         </main>
@@ -665,7 +509,7 @@ export function App() {
                   </div>
                   <div className="mx-auto mt-3 max-w-md text-center">
                     <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Numen Network</p>
-                    <p className="mt-1.5 font-mono text-[clamp(2rem,8vw,3rem)] font-bold tracking-tight">{hideBalances ? '••••' : formatAmount(totalOf(balances[activeAccount.address] ?? ZERO_BALANCE), {precision:2})} <span className="text-xl">NUMN</span></p>
+                    <p className="mt-1.5 font-mono text-[clamp(2rem,8vw,3rem)] font-bold tracking-tight">{nativeBalanceText} <span className="text-xl">NUMN</span></p>
                     <div className="mt-1 flex flex-col items-center gap-1 text-xs text-muted-foreground">
                       <div className="flex max-w-full items-center justify-center gap-1.5">
                         <span className="rounded-md border border-border px-1.5 py-0.5 text-[10px] font-semibold uppercase">Numen Address</span>
@@ -686,7 +530,7 @@ export function App() {
                       <button type="button" onClick={() => setModal({kind:'receive',address:activeAccount.address})} className="flex flex-col items-center gap-2 text-xs font-medium"><span className="grid size-14 place-items-center rounded-2xl bg-primary text-primary-foreground"><ArrowDownToLine className="size-6" /></span>Receive</button>
                     </div>
                   </div>
-                  <MobileTokenManager key={activeAccount.address} accountAddress={activeAccount.address} evmAddress={activeAccount.evmAddress} refreshNonce={refreshNonce} onRefreshStateChange={handleRefreshStateChange} nativeBalance={hideBalances ? '••••' : formatAmount(totalOf(balances[activeAccount.address] ?? ZERO_BALANCE), {precision:2})} hideBalances={hideBalances} />
+                  <MobileTokenManager key={activeAccount.address} accountAddress={activeAccount.address} evmAddress={activeAccount.evmAddress} refreshNonce={refreshNonce} onRefreshStateChange={handleRefreshStateChange} nativeBalance={nativeBalanceText} hideBalances={hideBalances} />
 
                 </>
               ) : (
@@ -714,6 +558,7 @@ export function App() {
             <div className="space-y-1">
               <button type="button" className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm hover:bg-muted" onClick={() => { setAccountSettingsOpen(false); setModal({kind:'renameAccount',address:activeAccount.address}) }}><Pencil className="size-5" />Rename this account</button>
               {activeAccount.source === 'keystore' && <>
+                <button type="button" className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm hover:bg-muted" onClick={() => { setAccountSettingsOpen(false); setModal({kind:'validator',address:activeAccount.address}) }}><ServerCog className="size-5" />Seat and session keys</button>
                 <button type="button" className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm hover:bg-muted" onClick={() => { setAccountSettingsOpen(false); setModal({kind:'changePassword',address:activeAccount.address}) }}><KeyRound className="size-5" />Change password</button>
                 <button type="button" className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm hover:bg-muted" onClick={() => { setAccountSettingsOpen(false); setModal({kind:'backup',address:activeAccount.address}) }}><FileDown className="size-5" />Create a backup file</button>
               </>}
@@ -756,7 +601,7 @@ export function App() {
         reopen={dialog.scope.reopen}
       >
         {modal?.kind === 'add' && (
-          <AddAccountModal key={modal.initialKind ?? 'create'} initialKind={modal.initialKind} connectExtension={connectExtension} onClose={close} />
+          <AddAccountModal key={modal.initialKind ?? 'create'} initialKind={modal.initialKind ?? 'create'} connectExtension={connectExtension} onClose={close} />
         )}
 
         {modal?.kind === 'fromJson' && <FromJsonModal onClose={close} />}
